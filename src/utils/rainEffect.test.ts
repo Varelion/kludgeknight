@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { RainEffect, rainFrameInterval, RAIN_SPEED_MAX, RAIN_SPEED_MIN } from './rainEffect';
+import { RainEffect, rainFrameInterval } from './rainEffect';
+import { EFFECT_SPEED_MAX, EFFECT_SPEED_MIN } from '../types/lightingEffect';
 import type { Key } from '../types/keyboard';
 import type { KeyInfo } from '../types/keycode';
 
@@ -82,7 +83,7 @@ test('every key gets a color, with unlit keys written black', () => {
 
 test('drops fall downward over successive frames', () => {
   const rain = new RainEffect(buildGrid(), {
-    speed: RAIN_SPEED_MAX,
+    speed: EFFECT_SPEED_MAX,
     rng: scriptedRng(ONE_DROP_RNG),
   });
 
@@ -95,7 +96,7 @@ test('drops fall downward over successive frames', () => {
 
 test('a drop lights one column and fades behind its head', () => {
   const rain = new RainEffect(buildGrid(), {
-    speed: RAIN_SPEED_MAX,
+    speed: EFFECT_SPEED_MAX,
     rng: scriptedRng(ONE_DROP_RNG),
   });
 
@@ -116,7 +117,7 @@ test('a drop lights one column and fades behind its head', () => {
 
 test('drops die off once their tail clears the board', () => {
   const rain = new RainEffect(buildGrid(), {
-    speed: RAIN_SPEED_MAX,
+    speed: EFFECT_SPEED_MAX,
     rng: scriptedRng(ONE_DROP_RNG),
   });
 
@@ -192,7 +193,7 @@ test('out of range speeds clamp instead of producing dead frames', () => {
 });
 
 test('frame interval shortens as speed rises and clamps out of range', () => {
-  expect(rainFrameInterval(RAIN_SPEED_MAX)).toBeLessThan(rainFrameInterval(RAIN_SPEED_MIN));
-  expect(rainFrameInterval(0)).toBe(rainFrameInterval(RAIN_SPEED_MIN));
-  expect(rainFrameInterval(99)).toBe(rainFrameInterval(RAIN_SPEED_MAX));
+  expect(rainFrameInterval(EFFECT_SPEED_MAX)).toBeLessThan(rainFrameInterval(EFFECT_SPEED_MIN));
+  expect(rainFrameInterval(0)).toBe(rainFrameInterval(EFFECT_SPEED_MIN));
+  expect(rainFrameInterval(99)).toBe(rainFrameInterval(EFFECT_SPEED_MAX));
 });

@@ -1,5 +1,11 @@
 import type { Key } from '../types/keyboard';
 import type { PerKeyColors } from '../models/LightingCodec';
+import {
+  clampEffectSpeed,
+  type AnimatedEffect,
+  type EffectOptions,
+  type Rgb,
+} from '../types/lightingEffect';
 import { groupKeysByRow } from './keyGrid';
 import { hsvToRgb } from './colorConversion';
 
@@ -16,8 +22,6 @@ import { hsvToRgb } from './colorConversion';
  *   row 2  [ ][ ][ ][█][ ][ ]   █ head, brightest (washed toward white)
  *   row 3  [ ][ ][ ][ ][ ][ ]
  */
-
-type Rgb = { r: number; g: number; b: number };
 
 /** Rows a drop's tail spans behind its head. */
 const TRAIL_ROWS = 4;
@@ -49,26 +53,15 @@ const DROPS_PER_COLUMN = 0.25;
 const MIN_DROPS = 3;
 
 /** Default drop color: a cold cyan-blue, the most rain-like the LEDs render. */
-const DEFAULT_COLOR: Rgb = { r: 0, g: 140, b: 255 };
+export const RAIN_DEFAULT_COLOR: Rgb = { r: 0, g: 140, b: 255 };
+
+/** Normal: fast enough to read as falling, slow enough to see the tails. */
+export const RAIN_DEFAULT_SPEED = 3;
 
 const MAX_CHANNEL = 255;
 const FULL_SATURATION = 1;
 const FULL_VALUE = 1;
 const HUE_DEGREES = 360;
-
-export const RAIN_SPEED_MIN = 1;
-export const RAIN_SPEED_MAX = ROWS_PER_FRAME.length;
-
-export interface RainOptions {
-  /** Drop color, ignored when randomColor is set. */
-  color: Rgb;
-  /** 1 (very slow) to 5 (very fast). */
-  speed: number;
-  /** Give every drop its own random hue instead of a single color. */
-  randomColor: boolean;
-  /** Injectable randomness, so frames can be made deterministic in tests. */
-  rng: () => number;
-}
 
 interface Drop {
   /** Image-space x the drop falls down; picks out one key per row. */
@@ -87,10 +80,6 @@ interface KeyCell {
   row: number;
   left: number;
   right: number;
-}
-
-function clampSpeed(speed: number): number {
-  return Math.min(RAIN_SPEED_MAX, Math.max(RAIN_SPEED_MIN, Math.round(speed)));
 }
 
 function scale(color: Rgb, factor: number): Rgb {
@@ -116,7 +105,7 @@ function medianKeyWidth(keys: Key[]): number {
   return widths[Math.floor(widths.length / 2)] || 1;
 }
 
-export class RainEffect {
+export class RainEffect implements AnimatedEffect {
   private readonly cells: KeyCell[];
   private readonly rowCount: number;
   private readonly left: number;
@@ -124,12 +113,12 @@ export class RainEffect {
   private readonly targetDrops: number;
 
   private drops: Drop[] = [];
-  private options: RainOptions;
+  private options: EffectOptions;
 
-  constructor(keys: Key[], options: Partial<RainOptions> = {}) {
+  constructor(keys: Key[], options: Partial<EffectOptions> = {}) {
     this.options = {
-      color: DEFAULT_COLOR,
-      speed: 3,
+      color: RAIN_DEFAULT_COLOR,
+      speed: RAIN_DEFAULT_SPEED,
       randomColor: false,
       rng: Math.random,
       ...options,
@@ -158,7 +147,7 @@ export class RainEffect {
   }
 
   /** Updates look and speed without resetting drops already in flight. */
-  setOptions(options: Partial<RainOptions>): void {
+  setOptions(options: Partial<EffectOptions>): void {
     this.options = { ...this.options, ...options };
   }
 
@@ -196,7 +185,7 @@ export class RainEffect {
     this.drops.push({
       x: this.left + rng() * this.width,
       head: -rng() * SPAWN_LEAD_ROWS,
-      speed: ROWS_PER_FRAME[clampSpeed(speed) - 1] * jitter,
+      speed: ROWS_PER_FRAME[clampEffectSpeed(speed) - 1] * jitter,
       randomHue: hsvToRgb(rng() * HUE_DEGREES, FULL_SATURATION, FULL_VALUE),
     });
   }
@@ -248,5 +237,5 @@ export class RainEffect {
 const FRAME_INTERVAL_MS = [220, 180, 140, 110, 80];
 
 export function rainFrameInterval(speed: number): number {
-  return FRAME_INTERVAL_MS[clampSpeed(speed) - 1];
+  return FRAME_INTERVAL_MS[clampEffectSpeed(speed) - 1];
 }
