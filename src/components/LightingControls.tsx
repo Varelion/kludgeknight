@@ -10,8 +10,10 @@ import { ColorWheel } from './ColorWheel';
 import { Badge } from '@/components/ui/badge';
 import { colorProfiles, colorProfileGroups, type ColorProfile } from '../utils/colorProfiles';
 import { LightingPainter } from './LightingPainter';
+import { LightingEffects, type LightingEffectId } from './LightingEffects';
 import { Switch } from '@/components/ui/switch';
 import type { PerKeyColors } from '../models/LightingCodec';
+import { SPEED_LABELS, SLEEP_LABELS } from '../constants/lighting';
 import {
   Select,
   SelectContent,
@@ -21,9 +23,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-const SPEED_LABELS = ['Very Slow', 'Slow', 'Normal', 'Fast', 'Very Fast'];
-const SLEEP_LABELS = ['5 min', '10 min', '20 min', '30 min', 'Off'];
 
 interface LightingControlsProps {
   device: KeyboardDevice;
@@ -41,6 +40,9 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const [activeColorProfileId, setActiveColorProfileId] = useState<string | null>(null);
   const [applyingColorProfileId, setApplyingColorProfileId] = useState<string | null>(null);
   const [advancedMode, setAdvancedMode] = useState(false);
+  const [activeEffectId, setActiveEffectId] = useState<LightingEffectId | null>(null);
+  // Firmware mode to return to once a software effect stops.
+  const modeBeforeEffectRef = useRef<number | null>(null);
 
   const isDemo = !!device.isDemo;
   const selectedModeIndex = settings?.modeIndex ?? null;
@@ -122,7 +124,14 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
     settingsRef.current = settings;
   }, [settings]);
 
-  const applyPerKeyColors = useCallback(async (colors: PerKeyColors) => {
+  // Same reason as settingsRef: the animation loop reads the running effect
+  // without being torn down and restarted on every render.
+  const activeEffectIdRef = useRef(activeEffectId);
+  useEffect(() => {
+    activeEffectIdRef.current = activeEffectId;
+  }, [activeEffectId]);
+
+  const writePerKeyColors = useCallback(async (colors: PerKeyColors) => {
     if (!customRgbMode) return;
 
     try {
@@ -134,7 +143,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
       }
       await device.setPerKeyColors(colors);
     } catch (error) {
-      console.error('Failed to apply painted colors:', error);
+      console.error('Failed to apply per-key colors:', error);
 
       let errorMessage: string = ERROR_MESSAGES.LIGHTING_UPDATE_FAILED;
       if (error instanceof RGBNotSupportedError) {
@@ -145,6 +154,51 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
       toast.showError(errorMessage);
     }
   }, [device, customRgbMode, toast]);
+
+  /** Drops a running effect without touching the mode, for callers that set their own. */
+  const cancelEffect = useCallback(() => {
+    setActiveEffectId(null);
+    modeBeforeEffectRef.current = null;
+  }, []);
+
+  /**
+   * Stops an effect and puts the board back on the firmware mode it was on.
+   * Without that the keyboard would sit frozen on the animation's last frame.
+   */
+  const stopEffect = useCallback(() => {
+    const previousModeIndex = modeBeforeEffectRef.current;
+    cancelEffect();
+
+    const current = settingsRef.current;
+    if (previousModeIndex === null || !current || current.modeIndex === previousModeIndex) {
+      return;
+    }
+
+    setSettings({ ...current, modeIndex: previousModeIndex });
+  }, [cancelEffect]);
+
+  const selectEffect = useCallback((id: LightingEffectId | null) => {
+    if (!id) {
+      stopEffect();
+      return;
+    }
+
+    modeBeforeEffectRef.current = settingsRef.current?.modeIndex ?? null;
+    setActiveEffectId(id);
+  }, [stopEffect]);
+
+  // Frames are dropped once the effect is off, so a frame computed just before
+  // the user picked a profile can't be written after that profile's colors.
+  const applyEffectFrame = useCallback(async (colors: PerKeyColors) => {
+    if (!activeEffectIdRef.current) return;
+
+    await writePerKeyColors(colors);
+  }, [writePerKeyColors]);
+
+  const applyPaintedColors = useCallback(async (colors: PerKeyColors) => {
+    cancelEffect();
+    await writePerKeyColors(colors);
+  }, [cancelEffect, writePerKeyColors]);
 
   const notify = useCallback((message: string) => {
     toast.showInfo(message);
@@ -161,7 +215,11 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const sleep = [settings.sleep];
 
   const setSelectedModeIndex = (modeIndex: number) => {
-    if (settings) setSettings({ ...settings, modeIndex });
+    if (!settings) return;
+
+    // A firmware mode takes the LEDs back over, so any effect stops here.
+    cancelEffect();
+    setSettings({ ...settings, modeIndex });
   };
 
   const setSpeed = (newSpeed: number[]) => {
@@ -187,6 +245,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const applyColorProfile = async (profile: ColorProfile) => {
     if (!settings || !customRgbMode) return;
 
+    cancelEffect();
     setApplyingColorProfileId(profile.id);
     try {
       if (settings.modeIndex !== customRgbMode.index) {
@@ -329,6 +388,17 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
               <p className="text-xs text-muted-foreground" aria-live="polite">Applying…</p>
             )}
           </div>
+        )}
+
+        {/* Animated effects - driven by this page over custom RGB mode, so they
+            need the same per-key capability the color profiles do */}
+        {device.config.rgb && customRgbMode && (
+          <LightingEffects
+            keys={device.config.keys}
+            activeEffectId={activeEffectId}
+            onSelect={selectEffect}
+            onApplyFrame={applyEffectFrame}
+          />
         )}
 
         {/* Sleep timer */}
@@ -480,7 +550,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
         {advancedMode && (
           <LightingPainter
             device={device}
-            onApplyColors={applyPerKeyColors}
+            onApplyColors={applyPaintedColors}
             onNotify={notify}
           />
         )}
