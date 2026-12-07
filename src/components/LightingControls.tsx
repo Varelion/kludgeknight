@@ -10,11 +10,8 @@ import { ColorWheel } from './ColorWheel';
 import { Badge } from '@/components/ui/badge';
 import { colorProfiles, colorProfileGroups, type ColorProfile } from '../utils/colorProfiles';
 import { LightingPainter } from './LightingPainter';
-import { LightingEffects } from './LightingEffects';
-import { LIGHTING_EFFECTS, findEffect } from '../utils/lightingEffects';
 import { Switch } from '@/components/ui/switch';
 import type { PerKeyColors } from '../models/LightingCodec';
-import { SPEED_LABELS, SLEEP_LABELS } from '../constants/lighting';
 import {
   Select,
   SelectContent,
@@ -24,6 +21,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+
+const SPEED_LABELS = ['Very Slow', 'Slow', 'Normal', 'Fast', 'Very Fast'];
+const SLEEP_LABELS = ['5 min', '10 min', '20 min', '30 min', 'Off'];
 
 interface LightingControlsProps {
   device: KeyboardDevice;
@@ -41,7 +41,6 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const [activeColorProfileId, setActiveColorProfileId] = useState<string | null>(null);
   const [applyingColorProfileId, setApplyingColorProfileId] = useState<string | null>(null);
   const [advancedMode, setAdvancedMode] = useState(false);
-  const [activeEffectId, setActiveEffectId] = useState<string | null>(null);
 
   const isDemo = !!device.isDemo;
   const selectedModeIndex = settings?.modeIndex ?? null;
@@ -123,13 +122,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
     settingsRef.current = settings;
   }, [settings]);
 
-  // Same reason as settingsRef: the animation loop reads the running effect
-  // without being torn down and restarted on every render. Written from the
-  // setters below rather than an effect, so a frame computed before a stop
-  // can never slip past the guard while React waits to commit.
-  const activeEffectIdRef = useRef(activeEffectId);
-
-  const writePerKeyColors = useCallback(async (colors: PerKeyColors) => {
+  const applyPerKeyColors = useCallback(async (colors: PerKeyColors) => {
     if (!customRgbMode) return;
 
     try {
@@ -141,7 +134,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
       }
       await device.setPerKeyColors(colors);
     } catch (error) {
-      console.error('Failed to apply per-key colors:', error);
+      console.error('Failed to apply painted colors:', error);
 
       let errorMessage: string = ERROR_MESSAGES.LIGHTING_UPDATE_FAILED;
       if (error instanceof RGBNotSupportedError) {
@@ -152,33 +145,6 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
       toast.showError(errorMessage);
     }
   }, [device, customRgbMode, toast]);
-
-  /**
-   * Stops a running effect. The caller decides what the LEDs show next: every
-   * caller either picks a firmware mode or writes its own per-key colors.
-   */
-  const cancelEffect = useCallback(() => {
-    activeEffectIdRef.current = null;
-    setActiveEffectId(null);
-  }, []);
-
-  const selectEffect = useCallback((id: string) => {
-    activeEffectIdRef.current = id;
-    setActiveEffectId(id);
-  }, []);
-
-  // Frames are dropped once the effect is off, so a frame computed just before
-  // the user picked a profile can't be written after that profile's colors.
-  const applyEffectFrame = useCallback(async (colors: PerKeyColors) => {
-    if (!activeEffectIdRef.current) return;
-
-    await writePerKeyColors(colors);
-  }, [writePerKeyColors]);
-
-  const applyPaintedColors = useCallback(async (colors: PerKeyColors) => {
-    cancelEffect();
-    await writePerKeyColors(colors);
-  }, [cancelEffect, writePerKeyColors]);
 
   const notify = useCallback((message: string) => {
     toast.showInfo(message);
@@ -195,14 +161,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const sleep = [settings.sleep];
 
   const setSelectedModeIndex = (modeIndex: number) => {
-    if (!settings) return;
-
-    // A firmware mode takes the LEDs back over, so any effect stops here. The
-    // new settings object is always a fresh reference, so re-picking the mode
-    // an effect was covering still rewrites the board instead of leaving it on
-    // the animation's last frame.
-    cancelEffect();
-    setSettings({ ...settings, modeIndex });
+    if (settings) setSettings({ ...settings, modeIndex });
   };
 
   const setSpeed = (newSpeed: number[]) => {
@@ -228,7 +187,6 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
   const applyColorProfile = async (profile: ColorProfile) => {
     if (!settings || !customRgbMode) return;
 
-    cancelEffect();
     setApplyingColorProfileId(profile.id);
     try {
       if (settings.modeIndex !== customRgbMode.index) {
@@ -254,10 +212,6 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
       setApplyingColorProfileId(null);
     }
   };
-
-  // Effects need the same per-key custom mode the color profiles do.
-  const canRunEffects = device.config.rgb && !!customRgbMode;
-  const activeEffect = canRunEffects ? findEffect(activeEffectId) : undefined;
 
   const currentMode = device.config.lightingModes.find(m => m.index === selectedModeIndex);
   const flags = currentMode?.flags;
@@ -304,50 +258,20 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
             role="listbox"
             aria-label="Lighting modes"
           >
-            {device.config.lightingModes.map((mode: LightingMode) => {
-              // An effect overrides the LEDs, so the firmware mode underneath
-              // it is no longer what the board is showing.
-              const isSelected = mode.index === selectedModeIndex && !activeEffectId;
-
-              return (
-                <button
-                  key={mode.index}
-                  ref={isSelected ? selectedModeRef : null}
-                  onClick={() => setSelectedModeIndex(mode.index)}
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`w-full px-4 py-3 text-left text-sm transition-colors border-b border-border last:border-b-0 ${
-                    isSelected
-                      ? 'bg-primary text-primary-foreground font-medium'
-                      : 'bg-background text-foreground hover:bg-accent'
-                  }`}
-                >
-                  {mode.name}
-                </button>
-              );
-            })}
-
-            {/* Software effects, listed under the firmware's own modes */}
-            {canRunEffects && (
-              <div className="px-4 py-2 bg-muted/60 border-b border-border">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Animated by this app
-                </span>
-              </div>
-            )}
-            {canRunEffects && LIGHTING_EFFECTS.map((effect) => (
+            {device.config.lightingModes.map((mode: LightingMode) => (
               <button
-                key={effect.id}
-                onClick={() => selectEffect(effect.id)}
+                key={mode.index}
+                ref={mode.index === selectedModeIndex ? selectedModeRef : null}
+                onClick={() => setSelectedModeIndex(mode.index)}
                 role="option"
-                aria-selected={effect.id === activeEffectId}
+                aria-selected={mode.index === selectedModeIndex}
                 className={`w-full px-4 py-3 text-left text-sm transition-colors border-b border-border last:border-b-0 ${
-                  effect.id === activeEffectId
+                  mode.index === selectedModeIndex
                     ? 'bg-primary text-primary-foreground font-medium'
                     : 'bg-background text-foreground hover:bg-accent'
                 }`}
               >
-                {effect.label}
+                {mode.name}
               </button>
             ))}
           </div>
@@ -405,17 +329,6 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
               <p className="text-xs text-muted-foreground" aria-live="polite">Applying…</p>
             )}
           </div>
-        )}
-
-        {/* Settings for the running effect, picked from the mode list */}
-        {activeEffect && (
-          <LightingEffects
-            key={activeEffect.id}
-            keys={device.config.keys}
-            effect={activeEffect}
-            onApplyFrame={applyEffectFrame}
-            onFailure={cancelEffect}
-          />
         )}
 
         {/* Sleep timer */}
@@ -567,7 +480,7 @@ export function LightingControls({ device, initialSettings }: LightingControlsPr
         {advancedMode && (
           <LightingPainter
             device={device}
-            onApplyColors={applyPaintedColors}
+            onApplyColors={applyPerKeyColors}
             onNotify={notify}
           />
         )}

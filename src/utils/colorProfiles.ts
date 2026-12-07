@@ -1,6 +1,5 @@
 import type { Key } from '../types/keyboard';
 import type { PerKeyColors } from '../models/LightingCodec';
-import { groupKeysByRow } from './keyGrid';
 
 /**
  * A per-key RGB color profile that paints a flag across the keyboard.
@@ -26,6 +25,29 @@ function hexToRgb(hex: string): Rgb {
     g: parseInt(normalized.slice(2, 4), 16),
     b: parseInt(normalized.slice(4, 6), 16),
   };
+}
+
+/** Keys within this many pixels of vertical offset are treated as the same physical row. */
+const ROW_TOLERANCE_PX = 15;
+
+/**
+ * Groups keys into physical rows based on their vertical position, top to bottom.
+ */
+function groupKeysByRow(keys: Key[]): Key[][] {
+  const sorted = [...keys].sort((a, b) => a.rect[1] - b.rect[1]);
+  const rows: Key[][] = [];
+
+  for (const key of sorted) {
+    const top = key.rect[1];
+    const currentRow = rows[rows.length - 1];
+    if (currentRow && Math.abs(currentRow[0].rect[1] - top) <= ROW_TOLERANCE_PX) {
+      currentRow.push(key);
+    } else {
+      rows.push([key]);
+    }
+  }
+
+  return rows;
 }
 
 /** Bounding box of every key, in the KB.ini image pixel space. */
